@@ -19,7 +19,7 @@ concurrency:
 jobs:
   backend-test:
     name: Backend Compatibility & Tests (Python 3.12.8)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     env:
@@ -95,7 +95,7 @@ jobs:
 
   postgres-staging-check:
     name: Disposable PostgreSQL Migration Check (Python 3.12.8)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     services:
