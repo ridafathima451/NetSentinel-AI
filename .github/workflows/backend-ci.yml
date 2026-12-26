@@ -1,0 +1,245 @@
+name: Backend CI (Python 3.12.8)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: Backend Compatibility & Tests (Python 3.12.8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      APP_ENV: development
+      DEBUG: "False"
+      STORAGE_BACKEND: local
+      ALLOW_LIVE_CAPTURE: "False"
+      GEMINI_API_KEY: ""
+      SUPABASE_URL: https://auth.example.test
+      SUPABASE_JWT_SECRET: ci-test-only-signing-secret-not-a-real-credential
+      SUPABASE_AUTHORIZED_USER_ID: ci-test-authorized-user
+      DATABASE_URL: sqlite:///${{ runner.temp }}/netsentinel-ci.sqlite3
+      DATA_DIR: ${{ runner.temp }}/netsentinel-ci-data
+      UPLOAD_DIR: ${{ runner.temp }}/netsentinel-ci-data/uploads
+      MODELS_DIR: ${{ runner.temp }}/netsentinel-ci-data/models
+      REPORTS_DIR: ${{ runner.temp }}/netsentinel-ci-data/reports
+      SAMPLES_DIR: ${{ runner.temp }}/netsentinel-ci-data/samples
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12.8
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.8"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints.txt
+
+      - name: Verify Python runtime version
+        run: python -c "import sys; print(sys.version); assert sys.version_info[:3] == (3, 12, 8), f'Expected 3.12.8, got {sys.version}'"
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt -c backend/constraints.txt
+
+      - name: Check installed dependency consistency
+        run: pip check
+
+      - name: Verify backend imports and PostgreSQL driver
+        working-directory: backend
+        run: |
+          python - <<'EOF'
+          import app.main
+          import psycopg, psycopg_binary, sqlalchemy, alembic, fastapi, pydantic, pandas, numpy, sklearn, joblib, jwt
+          from google import genai
+          print("psycopg:", psycopg.__version__, "pq:", psycopg.pq.__impl__)
+          print("sqlalchemy:", sqlalchemy.__version__, "alembic:", alembic.__version__)
+          print("numpy:", numpy.__version__, "pandas:", pandas.__version__, "sklearn:", sklearn.__version__)
+          print("Backend imports OK")
+          EOF
+
+      - name: Verify Alembic offline PostgreSQL SQL generation
+        working-directory: backend
+        env:
+          APP_ENV: production
+          DATABASE_URL: postgresql+psycopg://ci:ci-only-placeholder@db.example.test:5432/netsentinel
+        run: |
+          alembic -c alembic.ini upgrade head --sql > "${{ runner.temp }}/netsentinel-pg-ddl.sql"
+          grep -q "CREATE TABLE datasets" "${{ runner.temp }}/netsentinel-pg-ddl.sql"
+          grep -q "INSERT INTO alembic_version" "${{ runner.temp }}/netsentinel-pg-ddl.sql"
+
+      - name: Run full backend test suite
+        run: python -m pytest backend/tests -v
+
+      - name: Report Python and installed dependency versions on failure
+        if: failure()
+        run: |
+          python --version
+          python -c "import platform; print(platform.platform())"
+          python -m pip freeze
+
+  postgres-staging-check:
+    name: Disposable PostgreSQL Migration Check (Python 3.12.8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: netsentinel_ci
+          POSTGRES_USER: netsentinel_ci
+          POSTGRES_PASSWORD: ci-only-disposable-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U netsentinel_ci -d netsentinel_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      APP_ENV: production
+      DEBUG: "False"
+      STORAGE_BACKEND: local
+      ALLOW_LIVE_CAPTURE: "False"
+      GEMINI_API_KEY: ""
+      SUPABASE_URL: https://auth.example.test
+      SUPABASE_JWT_SECRET: ci-test-only-signing-secret-not-a-real-credential
+      SUPABASE_AUTHORIZED_USER_ID: ci-test-authorized-user
+      DATABASE_URL: postgresql+psycopg://netsentinel_ci:ci-only-disposable-password@127.0.0.1:5432/netsentinel_ci
+      NETSENTINEL_TEST_POSTGRES_URL: postgresql+psycopg://netsentinel_ci:ci-only-disposable-password@127.0.0.1:5432/netsentinel_ci
+      NETSENTINEL_TEST_POSTGRES_DISPOSABLE: "1"
+      DATA_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data
+      UPLOAD_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/uploads
+      MODELS_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/models
+      REPORTS_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/reports
+      SAMPLES_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/samples
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12.8
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.8"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints.txt
+
+      - name: Verify Python runtime version
+        run: python -c "import sys; print(sys.version); assert sys.version_info[:3] == (3, 12, 8), f'Expected 3.12.8, got {sys.version}'"
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt -c backend/constraints.txt
+
+      - name: Check installed dependency consistency
+        run: pip check
+
+      - name: Capture resolved Linux dependency versions and verify imports
+        working-directory: backend
+        run: |
+          python -m pip freeze --all > "${{ runner.temp }}/resolved-linux-py312-deps.txt"
+          python - <<'EOF'
+          import importlib.metadata as m
+          import platform
+          import app.main
+          import psycopg, psycopg_binary, sqlalchemy, alembic, fastapi, pydantic, pandas, numpy, sklearn, joblib, jwt
+          from google import genai
+          print("Python:", platform.python_version(), platform.platform())
+          print("psycopg:", psycopg.__version__, "pq:", psycopg.pq.__impl__)
+          try:
+              print("uvloop:", m.version("uvloop"))
+          except m.PackageNotFoundError:
+              print("uvloop: not installed")
+          print("PostgreSQL job imports OK")
+          EOF
+
+      - name: Upload resolved Linux dependency snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-linux-py312-deps
+          path: ${{ runner.temp }}/resolved-linux-py312-deps.txt
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Run disposable PostgreSQL migration and startup lifecycle test
+        run: python -m pytest backend/tests/test_postgres_integration.py -v
+
+      - name: Verify FastAPI lifespan and health endpoint against migrated PostgreSQL
+        working-directory: backend
+        run: |
+          python - <<'EOF'
+          from fastapi.testclient import TestClient
+          from app.main import app
+
+          with TestClient(app) as client:
+              health = client.get("/api/health")
+              assert health.status_code == 200, health.text
+              assert health.json()["database_connected"] is True
+              protected = client.get("/api/system/status")
+              assert protected.status_code == 401, protected.text
+          print("PostgreSQL FastAPI lifespan & health check OK")
+          EOF
+
+      - name: Report Python and installed dependency versions on failure
+        if: failure()
+        run: |
+          python --version
+          python -c "import platform; print(platform.platform())"
+          python -m pip freeze
+
+  frontend-check:
+    name: Frontend Lint, Tests & Build (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    env:
+      VITE_API_BASE_URL: /api
+      VITE_SUPABASE_URL: https://auth.example.test
+      VITE_SUPABASE_ANON_KEY: ci-test-only-placeholder-anon-key
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
