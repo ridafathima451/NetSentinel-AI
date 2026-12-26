@@ -31,12 +31,12 @@ jobs:
       SUPABASE_URL: https://auth.example.test
       SUPABASE_JWT_SECRET: ci-test-only-signing-secret-not-a-real-credential
       SUPABASE_AUTHORIZED_USER_ID: ci-test-authorized-user
-      DATABASE_URL: sqlite:///${{ runner.temp }}/netsentinel-ci.sqlite3
-      DATA_DIR: ${{ runner.temp }}/netsentinel-ci-data
-      UPLOAD_DIR: ${{ runner.temp }}/netsentinel-ci-data/uploads
-      MODELS_DIR: ${{ runner.temp }}/netsentinel-ci-data/models
-      REPORTS_DIR: ${{ runner.temp }}/netsentinel-ci-data/reports
-      SAMPLES_DIR: ${{ runner.temp }}/netsentinel-ci-data/samples
+      DATABASE_URL: sqlite:////tmp/netsentinel-ci.sqlite3
+      DATA_DIR: /tmp/netsentinel-ci-data
+      UPLOAD_DIR: /tmp/netsentinel-ci-data/uploads
+      MODELS_DIR: /tmp/netsentinel-ci-data/models
+      REPORTS_DIR: /tmp/netsentinel-ci-data/reports
+      SAMPLES_DIR: /tmp/netsentinel-ci-data/samples
 
     steps:
       - name: Check out repository
@@ -79,9 +79,9 @@ jobs:
           APP_ENV: production
           DATABASE_URL: postgresql+psycopg://ci:ci-only-placeholder@db.example.test:5432/netsentinel
         run: |
-          alembic -c alembic.ini upgrade head --sql > "${{ runner.temp }}/netsentinel-pg-ddl.sql"
-          grep -q "CREATE TABLE datasets" "${{ runner.temp }}/netsentinel-pg-ddl.sql"
-          grep -q "INSERT INTO alembic_version" "${{ runner.temp }}/netsentinel-pg-ddl.sql"
+          alembic -c alembic.ini upgrade head --sql > "/tmp/netsentinel-pg-ddl.sql"
+          grep -q "CREATE TABLE datasets" "/tmp/netsentinel-pg-ddl.sql"
+          grep -q "INSERT INTO alembic_version" "/tmp/netsentinel-pg-ddl.sql"
 
       - name: Run full backend test suite
         run: python -m pytest backend/tests -v
@@ -125,11 +125,11 @@ jobs:
       DATABASE_URL: postgresql+psycopg://netsentinel_ci:ci-only-disposable-password@127.0.0.1:5432/netsentinel_ci
       NETSENTINEL_TEST_POSTGRES_URL: postgresql+psycopg://netsentinel_ci:ci-only-disposable-password@127.0.0.1:5432/netsentinel_ci
       NETSENTINEL_TEST_POSTGRES_DISPOSABLE: "1"
-      DATA_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data
-      UPLOAD_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/uploads
-      MODELS_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/models
-      REPORTS_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/reports
-      SAMPLES_DIR: ${{ runner.temp }}/netsentinel-pg-ci-data/samples
+      DATA_DIR: /tmp/netsentinel-pg-ci-data
+      UPLOAD_DIR: /tmp/netsentinel-pg-ci-data/uploads
+      MODELS_DIR: /tmp/netsentinel-pg-ci-data/models
+      REPORTS_DIR: /tmp/netsentinel-pg-ci-data/reports
+      SAMPLES_DIR: /tmp/netsentinel-pg-ci-data/samples
 
     steps:
       - name: Check out repository
@@ -156,7 +156,7 @@ jobs:
       - name: Capture resolved Linux dependency versions and verify imports
         working-directory: backend
         run: |
-          python -m pip freeze --all > "${{ runner.temp }}/resolved-linux-py312-deps.txt"
+          python -m pip freeze --all > "/tmp/resolved-linux-py312-deps.txt"
           python - <<'EOF'
           import importlib.metadata as m
           import platform
@@ -177,7 +177,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: resolved-linux-py312-deps
-          path: ${{ runner.temp }}/resolved-linux-py312-deps.txt
+          path: /tmp/resolved-linux-py312-deps.txt
           retention-days: 7
           if-no-files-found: warn
 
